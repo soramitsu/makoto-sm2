@@ -1,0 +1,567 @@
+// Public field and point arithmetic using eight little-endian base-2^32 words.
+type Fp = [u64; 8];
+#[derive(Copy)]
+struct G1 {
+    x: Fp,
+    y: Fp,
+    z: Fp,
+}
+const MASK: u64 = 0xffffffff;
+const BASE: u64 = 0x100000000;
+const ZERO: Fp = [0u64; 8];
+const MODULUS: Fp = [
+    0xffffffff,
+    0xffffffff,
+    0x00000000,
+    0xffffffff,
+    0xffffffff,
+    0xffffffff,
+    0xffffffff,
+    0xfffffffe,
+];
+const ORDER: Fp = [
+    0x39d54123,
+    0x53bbf409,
+    0x21c6052b,
+    0x7203df6b,
+    0xffffffff,
+    0xffffffff,
+    0xffffffff,
+    0xfffffffe,
+];
+const FIELD_ORDER_GAP: Fp = [
+    0xc62abedc,
+    0xac440bf6,
+    0xde39fad5,
+    0x8dfc2093,
+    0x00000000,
+    0x00000000,
+    0x00000000,
+    0x00000000,
+];
+const ONE: Fp = [
+    0x00000001,
+    0x00000000,
+    0xffffffff,
+    0x00000000,
+    0x00000000,
+    0x00000000,
+    0x00000000,
+    0x00000001,
+];
+const R2: Fp = [
+    0x00000003,
+    0x00000002,
+    0xffffffff,
+    0x00000002,
+    0x00000001,
+    0x00000001,
+    0x00000002,
+    0x00000004,
+];
+const CURVE_B: Fp = [
+    0x2bc0dd42,
+    0x90d23063,
+    0xe9b537ab,
+    0x71cf379a,
+    0x5ea51c3c,
+    0x52798150,
+    0xba20e2c8,
+    0x240fe188,
+];
+const X_GEN: Fp = [
+    0xf418029e,
+    0x61328990,
+    0xdca6c050,
+    0x3e7981ed,
+    0xac24c3c3,
+    0xd6a1ed99,
+    0xe1c13b05,
+    0x91167a5e,
+];
+const Y_GEN: Fp = [
+    0x3c2d0ddd,
+    0xc1354e59,
+    0x8d3295fa,
+    0xc1f5e578,
+    0x6e2a48f8,
+    0x8d4cfb06,
+    0x81d735bd,
+    0x63cd65d4,
+];
+const P_INV: u64 = 1;
+const IDENTITY_PARAMETERS: [u8; 128] = [
+    255,
+    255,
+    255,
+    254,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    0,
+    0,
+    0,
+    0,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    252,
+    40,
+    233,
+    250,
+    158,
+    157,
+    159,
+    94,
+    52,
+    77,
+    90,
+    158,
+    75,
+    207,
+    101,
+    9,
+    167,
+    243,
+    151,
+    137,
+    245,
+    21,
+    171,
+    143,
+    146,
+    221,
+    188,
+    189,
+    65,
+    77,
+    148,
+    14,
+    147,
+    50,
+    196,
+    174,
+    44,
+    31,
+    25,
+    129,
+    25,
+    95,
+    153,
+    4,
+    70,
+    106,
+    57,
+    201,
+    148,
+    143,
+    227,
+    11,
+    191,
+    242,
+    102,
+    11,
+    225,
+    113,
+    90,
+    69,
+    137,
+    51,
+    76,
+    116,
+    199,
+    188,
+    55,
+    54,
+    162,
+    244,
+    246,
+    119,
+    156,
+    89,
+    189,
+    206,
+    227,
+    107,
+    105,
+    33,
+    83,
+    208,
+    169,
+    135,
+    124,
+    198,
+    42,
+    71,
+    64,
+    2,
+    223,
+    50,
+    229,
+    33,
+    57,
+    240,
+    160,
+];
+fn ge(a: Fp, b: Fp) -> bool {
+    let mut i: usize = 8;
+    while i > 0
+        decreases i
+    {
+        i -= 1;
+        if a[i] != b[i] {
+            return a[i] > b[i];
+        }
+    }
+    true
+}
+
+fn diff(a: Fp, b: Fp) -> Fp {
+    let mut out = ZERO;
+    let mut borrow = 0u64;
+    let mut i: usize = 0;
+    while i < 8
+        decreases 8 - i
+    {
+        let v = BASE + a[i] - b[i] - borrow;
+        out[i] = v & MASK;
+        borrow = 1 - (v >> 32);
+        i += 1;
+    }
+    out
+}
+
+fn sum_mod(a: Fp, b: Fp, modulus: Fp) -> Fp {
+    let mut out = ZERO;
+    let mut carry = 0u64;
+    let mut i: usize = 0;
+    while i < 8
+        decreases 8 - i
+    {
+        let v = a[i] + b[i] + carry;
+        out[i] = v & MASK;
+        carry = v >> 32;
+        i += 1;
+    }
+    if carry != 0 || ge(out, modulus) { diff(out, modulus) } else { out }
+}
+
+fn plus(a: Fp, b: Fp) -> Fp {
+    sum_mod(a, b, MODULUS)
+}
+fn sub(a: Fp, b: Fp) -> Fp {
+    if ge(a, b) { diff(a, b) } else { diff(MODULUS, diff(b, a)) }
+}
+
+// Schoolbook multiplication and Montgomery reduction in base 2^32.
+// Each multiply-add fits in a u64: (B-1)^2 + 2(B-1) = B^2-1.
+fn montgomery(a: Fp, b: Fp, modulus: Fp, negative_inverse: u64) -> Fp {
+    let mut t = [0u64; 17];
+    let mut i: usize = 0;
+    while i < 8
+        decreases 8 - i
+    {
+        let mut carry = 0u64;
+        let mut j: usize = 0;
+        while j < 8
+            decreases 8 - j
+        {
+            let v = a[i] * b[j] + t[i + j] + carry;
+            t[i + j] = v & MASK;
+            carry = v >> 32;
+            j += 1;
+        }
+        t[i + 8] = carry;
+        i += 1;
+    }
+    i = 0;
+    while i < 8
+        decreases 8 - i
+    {
+        let q = (t[i] * negative_inverse) & MASK;
+        let mut carry = 0u64;
+        let mut j: usize = 0;
+        while j < 8
+            decreases 8 - j
+        {
+            let v = q * modulus[j] + t[i + j] + carry;
+            t[i + j] = v & MASK;
+            carry = v >> 32;
+            j += 1;
+        }
+        let mut k = i + 8;
+        while carry != 0 && k < 17
+            decreases 17 - k
+        {
+            let v = t[k] + carry;
+            t[k] = v & MASK;
+            carry = v >> 32;
+            k += 1;
+        }
+        i += 1;
+    }
+    let mut out = ZERO;
+    i = 0;
+    while i < 8
+        decreases 8 - i
+    {
+        out[i] = t[8 + i];
+        i += 1;
+    }
+    if t[16] != 0 || ge(out, modulus) { diff(out, modulus) } else { out }
+}
+
+fn mul(a: Fp, b: Fp) -> Fp {
+    montgomery(a, b, MODULUS, P_INV)
+}
+fn fp_sq(a: Fp) -> Fp {
+    mul(a, a)
+}
+
+fn bit(value: Fp, index: usize) -> bool {
+    ((value[index / 32] >> ((index % 32) as u32)) & 1) != 0
+}
+fn integer(bytes: &[u8], start: usize) -> Fp {
+    let mut value = ZERO;
+    let mut i: usize = 0;
+    while i < 32
+        decreases 32 - i
+    {
+        value[i / 4] |= (bytes[start + 31 - i] as u64) << ((8 * (i % 4)) as u32);
+        i += 1;
+    }
+    value
+}
+
+// Jacobian coordinates X/Z², Y/Z³. Z=0 represents infinity internally.
+fn g1_infinity() -> G1 {
+    G1 { x: ZERO, y: ONE, z: ZERO }
+}
+fn g1_double(p: G1) -> G1 {
+    let xx = fp_sq(p.x);
+    let yy = fp_sq(p.y);
+    let yyyy = fp_sq(yy);
+    let s0 = sub(sub(fp_sq(plus(p.x, yy)), xx), yyyy);
+    let s = plus(s0, s0);
+    // For the SM2 curve A=-3, the Jacobian tangent is 3(X-Z²)(X+Z²).
+    let zz = fp_sq(p.z);
+    let slope = mul(sub(p.x, zz), plus(p.x, zz));
+    let m = plus(plus(slope, slope), slope);
+    let x = sub(fp_sq(m), plus(s, s));
+    let two = plus(yyyy, yyyy);
+    let four = plus(two, two);
+    let y = sub(mul(m, sub(s, x)), plus(four, four));
+    let yz = mul(p.y, p.z);
+    G1 { x: x, y: y, z: plus(yz, yz) }
+}
+fn g1_add(p: G1, q: G1) -> G1 {
+    if p.z == ZERO {
+        return q;
+    }
+    if q.z == ZERO {
+        return p;
+    }
+    let zz1 = fp_sq(p.z);
+    let zz2 = fp_sq(q.z);
+    let u1 = mul(p.x, zz2);
+    let u2 = mul(q.x, zz1);
+    let s1 = mul(p.y, mul(q.z, zz2));
+    let s2 = mul(q.y, mul(p.z, zz1));
+    if u1 == u2 {
+        return if s1 == s2 { g1_double(p) } else { g1_infinity() };
+    }
+    let h = sub(u2, u1);
+    let i = fp_sq(plus(h, h));
+    let j = mul(h, i);
+    let delta = sub(s2, s1);
+    let r = plus(delta, delta);
+    let v = mul(u1, i);
+    let x = sub(sub(fp_sq(r), j), plus(v, v));
+    let y1j = mul(s1, j);
+    let y = sub(mul(r, sub(v, x)), plus(y1j, y1j));
+    let z = mul(sub(sub(fp_sq(plus(p.z, q.z)), zz1), zz2), h);
+    G1 { x: x, y: y, z: z }
+}
+
+fn point(key: &[u8], used: usize) -> Option<G1> {
+    if used < 67 || used > key.len() {
+        return None;
+    }
+    let length = (key[0] as usize) * 256 + (key[1] as usize);
+    if length > 8191 || used != 67 + length || !simdutf8::valid_utf8(&key, 2, 2 + length) {
+        return None;
+    }
+    let prefix = 2 + length;
+    if key[prefix] != 4 {
+        return None;
+    }
+    let xr = integer(&key, prefix + 1);
+    let yr = integer(&key, prefix + 33);
+    if ge(xr, MODULUS) || ge(yr, MODULUS) {
+        return None;
+    }
+    let x = mul(xr, R2);
+    let y = mul(yr, R2);
+    let rhs = plus(sub(mul(fp_sq(x), x), plus(plus(x, x), x)), CURVE_B);
+    if fp_sq(y) != rhs {
+        return None;
+    }
+    Some(G1 { x: x, y: y, z: ONE })
+}
+pub fn public_key(key: &[u8], used: usize) -> bool {
+    point(&key, used) != None
+}
+fn identity(key: &[u8], used: usize) -> [u8; 32] {
+    let n = used - 67;
+    let bits = n * 8;
+    let length = [(bits >> 8) as u8, bits as% u8];
+    let mut ctx = sm3::new();
+    let a = sm3::update(&mut ctx, &length);
+    let b = sm3::update_range(&mut ctx, &key, 2, 2 + n);
+    let curve = IDENTITY_PARAMETERS;
+    let c = sm3::update(&mut ctx, &curve);
+    let d = sm3::update_range(&mut ctx, &key, 3 + n, used);
+    assert a && b && c && d;
+    sm3::finalize(&ctx)
+}
+pub fn identity_hash(key: &[u8], used: usize) -> Option<[u8; 32]> {
+    if point(&key, used) == None {
+        return None;
+    }
+    Some(identity(&key, used))
+}
+fn reduce_scalar(x: Fp) -> Fp {
+    if ge(x, ORDER) { diff(x, ORDER) } else { x }
+}
+fn combine(q: G1, s: Fp, t: Fp) -> G1 {
+    let generator = G1 { x: X_GEN, y: Y_GEN, z: ONE };
+    let both = g1_add(generator, q);
+    let mut acc = g1_infinity();
+    let mut i: usize = 256;
+    while i > 0
+        decreases i
+    {
+        i -= 1;
+        if acc.z != ZERO {
+            acc = g1_double(acc);
+        }
+        let left = bit(s, i);
+        let right = bit(t, i);
+        if left && right {
+            acc = g1_add(acc, both);
+        } else if left {
+            acc = g1_add(acc, generator);
+        } else if right {
+            acc = g1_add(acc, q);
+        }
+    }
+    acc
+}
+fn relation(q: G1, r: Fp, s: Fp, t: Fp, digest: &[u8; 32]) -> bool {
+    let acc = combine(q, s, t);
+    if acc.z == ZERO {
+        return false;
+    }
+    let e = reduce_scalar(integer(&digest, 0));
+    let x0 = if ge(r, e) { diff(r, e) } else { diff(ORDER, diff(e, r)) };
+    // For finite X/Z², x mod n = (r-e) mod n. Since n < p < 2n,
+    // x is either x0 or x0+n; compare in projective coordinates.
+    let z2 = fp_sq(acc.z);
+    if mul(mul(x0, R2), z2) == acc.x {
+        return true;
+    }
+    if ge(x0, FIELD_ORDER_GAP) {
+        return false;
+    }
+    let other = sum_mod(x0, ORDER, MODULUS);
+    mul(mul(other, R2), z2) == acc.x
+}
+pub fn verify(
+    key: &[u8],
+    used: usize,
+    message: &[u8],
+    start: usize,
+    end: usize,
+    signature: &[u8],
+    sig_len: usize,
+) -> bool {
+    if sig_len != 64 || sig_len > signature.len() || start > end || end > message.len() {
+        return false;
+    }
+    let r = integer(&signature, 0);
+    let s = integer(&signature, 32);
+    if r == ZERO || s == ZERO || ge(r, ORDER) || ge(s, ORDER) {
+        return false;
+    }
+    let t = sum_mod(r, s, ORDER);
+    if t == ZERO {
+        return false;
+    }
+    let q = match point(&key, used) {
+        Some(v) => v,
+        None => {
+            return false;
+        }
+    };
+    let za = identity(&key, used);
+    let mut ctx = sm3::new();
+    let first = sm3::update(&mut ctx, &za);
+    let ok = sm3::update_range(&mut ctx, &message, start, end);
+    if !first || !ok {
+        return false;
+    }
+    let digest = sm3::finalize(&ctx);
+    relation(q, r, s, t, &digest)
+}
+
+#[test]
+fn public_generator_and_empty_identity_match_stock() {
+    let mut key: [u8; 67] = [
+        0, 0, 4, 50, 196, 174, 44, 31, 25, 129,
+        25, 95, 153, 4, 70, 106, 57, 201, 148, 143,
+        227, 11, 191, 242, 102, 11, 225, 113, 90, 69,
+        137, 51, 76, 116, 199, 188, 55, 54, 162, 244,
+        246, 119, 156, 89, 189, 206, 227, 107, 105, 33,
+        83, 208, 169, 135, 124, 198, 42, 71, 64, 2,
+        223, 50, 229, 33, 57, 240, 160,
+    ];
+    let expected: [u8; 32] = [
+        193, 58, 220, 193, 130, 159, 86, 63, 42, 1,
+        239, 60, 78, 6, 133, 100, 123, 243, 42, 101,
+        10, 53, 39, 52, 67, 21, 13, 68, 245, 128,
+        159, 248,
+    ];
+    let valid = public_key(&key, key.len());
+    let got = identity_hash(&key, key.len());
+    key[2] = 0;
+    let invalid = public_key(&key, key.len());
+    let missing = identity_hash(&key, key.len());
+    assert valid && got == Some(expected) && !invalid && missing == None;
+}
+
+#[test]
+fn noncanonical_signature_scalar_and_extent_refuse() {
+    let key = [0u8; 67];
+    let message = b"";
+    let signature = [0u8; 64];
+    let zero = verify(&key, 67, &message, 0, 0, &signature, 64);
+    let short = verify(&key, 67, &message, 0, 0, &signature, 63);
+    assert !zero && !short;
+}

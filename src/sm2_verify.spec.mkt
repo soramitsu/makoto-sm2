@@ -1,0 +1,14 @@
+/// Validate the canonical Iroha public payload: u16 big-endian identity byte length, UTF-8 identity and 65-byte uncompressed curveSM2 SEC1 point.
+pub fn public_key(key: &[u8], used: usize) -> bool;
+/// Compute the SM3 distinguishing-identity hash ZA after validating the canonical key.
+pub fn identity_hash(key: &[u8], used: usize) -> Option<[u8; 32]>;
+/// Verify fixed-width unsigned big-endian r || s over the selected message bytes with the identity from the supplied canonical public-key payload.
+pub fn verify(
+    key: &[u8],
+    used: usize,
+    message: &[u8],
+    start: usize,
+    end: usize,
+    signature: &[u8],
+    sig_len: usize,
+) -> bool;

@@ -1,0 +1,44 @@
+fn byte() -> u8 uses io {
+    match read_byte() {Some(v) => v, None => {assert false; 0}}
+}
+fn size() -> usize uses io {
+    let hi = byte() as usize;
+    let lo = byte() as usize;
+    hi * 256 + lo
+}
+fn fill(buf: &mut [u8], n: usize) uses io {
+    let mut i: usize = 0;
+    while i < n decreases n-i {buf[i] = byte(); i += 1;}
+}
+fn main() -> u8 uses io {
+    let mut next = read_byte();
+    let mut count: usize = 0;
+    while next != None && count < 4096 decreases 4096-count {
+        let hi = match next {Some(v)=>v,None=>{return 1;}};
+        let kn = hi as usize * 256 + byte() as usize;
+        let mut key = [0u8; 8260];
+        if kn > key.len() {return 2;}
+        fill(&mut key, kn);
+        let mn = size();
+        let mut msg = [0u8; 2048];
+        if mn > msg.len() {return 2;}
+        fill(&mut msg, mn);
+        let sn = size();
+        let mut sig = [0u8; 65];
+        if sn > sig.len() {return 2;}
+        fill(&mut sig, sn);
+        let has_key = byte() != 0;
+        let verified = byte() != 0;
+        let mut expected = [0u8; 32];
+        fill(&mut expected, 32);
+        let public = sm2_verify::public_key(&key, kn);
+        let z = sm2_verify::identity_hash(&key, kn);
+        let ok = sm2_verify::verify(&key, kn, &msg, 0, mn, &sig, sn);
+        if public != has_key || z != (if has_key {Some(expected)} else {None}) || ok != verified {
+            print_uint(count as u64); println(); return 1;
+        }
+        count += 1;
+        next = read_byte();
+    }
+    if count == 0 || next != None { 2 } else { 0 }
+}
